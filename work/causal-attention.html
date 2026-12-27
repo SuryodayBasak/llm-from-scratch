@@ -1,0 +1,143 @@
+<div id="causal-row-trace" class="tabular-nums">
+  <style>
+    #causal-row-trace {
+      container-type:inline-size;
+      --row-tint:color-mix(in srgb, var(--viz-series-1) 12%, transparent);
+      --sum-tint:color-mix(in srgb, var(--viz-series-2) 12%, transparent);
+    }
+    #causal-row-trace .trace-heading {margin-bottom:8px}
+    #causal-row-trace .trace-pick {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+    #causal-row-trace .trace-source {display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;margin:14px 0 10px}
+    #causal-row-trace .trace-pair {display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
+    #causal-row-trace .trace-axis {display:grid;grid-template-columns:7.3em repeat(6,minmax(0,1fr));gap:3px;align-items:stretch}
+    #causal-row-trace .trace-number, #causal-row-trace .trace-label {
+      padding:5px 0;display:flex;align-items:center;justify-content:center;flex-direction:column;line-height:1.4
+    }
+    #causal-row-trace .trace-label {align-items:flex-start;font-weight:500}
+    #causal-row-trace .trace-number {background:var(--row-tint);border-radius:4px}
+    #causal-row-trace .trace-later {background:var(--muted);color:var(--muted-foreground)}
+    #causal-row-trace .trace-vector {background:var(--sum-tint)}
+    #causal-row-trace .trace-column {background:transparent;font-weight:500}
+    #causal-row-trace .trace-weight {font-weight:500}
+    #causal-row-trace .trace-out {background:var(--sum-tint);padding:10px 12px;margin-top:9px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;border-radius:6px;font-weight:500}
+    #causal-row-trace .trace-key {display:flex;align-items:center;gap:6px;margin-top:8px}
+    #causal-row-trace .trace-key::before {content:"";width:12px;height:12px;background:var(--muted);border-radius:2px}
+    #causal-row-trace .trace-short {display:none}
+    @container (max-width:550px) {
+      #causal-row-trace .trace-axis {grid-template-columns:5.9em repeat(6,minmax(0,1fr));gap:2px;font-size:12px}
+      #causal-row-trace .trace-long {display:none}
+      #causal-row-trace .trace-short {display:inline}
+    }
+    @container (max-width:390px) {
+      #causal-row-trace .trace-axis {grid-template-columns:5em repeat(6,minmax(0,1fr));gap:1px;font-size:11px}
+      #causal-row-trace .trace-source {display:grid}
+    }
+  </style>
+  <div class="trace-heading"><h3>One query across six source tokens</h3></div>
+  <div class="trace-pick">
+    <span>Query token</span>
+    <div class="btn-group" role="group" aria-label="Query token">
+      <button type="button" class="btn" aria-pressed="false">1</button>
+      <button type="button" class="btn" aria-pressed="true">2</button>
+      <button type="button" class="btn" aria-pressed="false">3</button>
+      <button type="button" class="btn" aria-pressed="false">4</button>
+      <button type="button" class="btn" aria-pressed="false">5</button>
+      <button type="button" class="btn" aria-pressed="false">6</button>
+    </div>
+  </div>
+  <div class="trace-source">
+    <div class="trace-pair"><span class="text-small text-muted">Input</span><span id="causal-input"></span></div>
+    <div class="trace-pair"><span class="text-small text-muted">Query</span><span id="causal-query"></span></div>
+  </div>
+  <div id="causal-grid" role="table" aria-label="First sequence, by source token"></div>
+  <div class="trace-out" aria-live="polite" id="causal-out"></div>
+  <div class="trace-key text-small text-muted" id="causal-future"></div>
+  <script>
+    (() => {
+      const root = document.getElementById('causal-row-trace');
+      const get = id => root.querySelector('#causal-'+id);
+      const choices = [...root.querySelectorAll('button')];
+      const x = [[.43,.15,.89],[.55,.87,.66],[.57,.85,.64],[.22,.58,.33],[.77,.25,.10],[.05,.80,.55]];
+      const q = [[-.353569955,.396500856],[-.30210036,-.028905898],[-.301456481,-.023177147],[-.135328487,-.097758353],[-.205174297,.086988248],[-.154182166,-.149888352]];
+      const k = [[-.573988438,.272723079],[-.87092948,.100813478],[-.86284554,.105988503],[-.478941977,.00509312],[-.474360287,.169611827],[-.58884728,-.038758516]];
+      const v = [[-.451920271,.221604809],[-.714174747,-.19607687],[-.712729335,-.197098166],[-.380928934,-.155661792],[-.486082822,-.159670234],[-.421328425,-.150100544]];
+      const fmt = (n,p=4) => n === -Infinity ? '−∞' : n === 0 ? '0' : n.toFixed(p).replace('-', '−');
+      const vec = (row,p=4) => '[' + row.map(n=>fmt(n,p)).join(', ') + ']';
+      const sum = a => a.reduce((total,n)=>total+n,0);
+      function render(i) {
+        choices.forEach((button,j)=>button.setAttribute('aria-pressed',String(i===j)));
+        get('input').textContent = vec(x[i],2);
+        get('query').textContent = vec(q[i]);
+        const scores = k.map(([a,b])=>a*q[i][0]+b*q[i][1]);
+        const masked = scores.map((s,j)=>j>i ? -Infinity : s);
+        const scaled = masked.map(s=>s/Math.sqrt(2));
+        const exp = scaled.map(Math.exp);
+        const weights = exp.map(n=>n/sum(exp));
+        const terms = v.map((row,j)=>row.map(n=>n*weights[j]));
+        const z = [0,1].map(d=>sum(terms.map(row=>row[d])));
+        const grid = get('grid');
+        grid.replaceChildren();
+        function line(label, values, type, maskedRow=false) {
+          const row = document.createElement('div');
+          row.className = 'trace-axis';
+          row.setAttribute('role','row');
+          const name = document.createElement('div');
+          name.className = 'trace-label text-small';
+          name.setAttribute('role','rowheader');
+          name.textContent = label;
+          row.append(name);
+          values.forEach((entry,j)=>{
+            const item = document.createElement('div');
+            const off = j>i && maskedRow;
+            item.className = 'trace-number ' + (off ? 'trace-later' : 'trace-'+type);
+            item.setAttribute('role',type==='column' ? 'columnheader' : 'cell');
+            if(type==='column') {
+              item.textContent = entry;
+            } else {
+              const list = Array.isArray(entry) ? entry : [entry];
+              item.setAttribute('aria-label',label+' for source '+(j+1)+', '+list.map(n=>fmt(n)).join(', '));
+              for(const n of list) {
+                const wide = document.createElement('span');
+                const slim = document.createElement('span');
+                wide.className = 'trace-long';
+                wide.textContent = fmt(n);
+                slim.className = 'trace-short';
+                slim.textContent = fmt(n,3).replace(/^0\./,'.').replace(/^−0\./,'−.');
+                item.append(wide,slim);
+              }
+            }
+            row.append(item);
+          });
+          grid.append(row);
+        }
+        line('Source', [1,2,3,4,5,6], 'column');
+        line('Key', k, 'key');
+        line('Score', scores, 'score');
+        line('Masked', masked, 'score',true);
+        line('Scaled', scaled, 'score',true);
+        line('Weight', weights, 'weight',true);
+        line('Value', v, 'vector');
+        line('Weighted value', terms, 'vector',true);
+        const label = document.createElement('span');
+        label.textContent = 'Context for token '+(i+1);
+        const result = document.createElement('span');
+        result.textContent = vec(z);
+        get('out').replaceChildren(label,result);
+        get('future').textContent = i<5 ? 'Future positions masked · '+(i+1)+' of 6 positions allowed' : 'All 6 positions allowed';
+      }
+      function restore(state) {
+        const token = state?.modelContent?.queryToken;
+        render(Number.isInteger(token) && token>=1 && token<=6 ? token-1 : 1);
+      }
+      choices.forEach((btn,i)=>btn.addEventListener('click',()=>{
+        render(i);
+        window.openai?.setWidgetState?.({modelContent:{queryToken:i+1},privateContent:null})?.catch(()=>{});
+      }));
+      window.addEventListener('openai:set_globals',e=>{
+        const globals = e.detail?.globals;
+        if (globals && 'widgetState' in globals) restore(globals.widgetState);
+      });
+      restore(window.openai?.widgetState);
+    })();
+  </script>
+</div>
